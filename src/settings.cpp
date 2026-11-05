@@ -34,7 +34,7 @@ void Settings::init_imgui(const KCWindow &win)
 
     // Initialize ImGui's backend for X11 and OpenGL
     ImGui_ImplOpenGL3_Init();
-    ImGui_ImplX11_Init(win.dpy, (void*)win.win);
+    ImGui_ImplX11_Init(win.dpy, win.win);
 }
 
 /**

@@ -1,7 +1,7 @@
 #pragma once
 
 #include "common.hpp"
-#include <png_parser.h>
+#include <imc/png_parser.h>
 
 class Texture
 {
