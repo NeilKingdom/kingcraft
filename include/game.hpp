@@ -13,13 +13,14 @@
 #include "perlin_noise.hpp"
 #include "mvp.hpp"
 #include "utils.hpp"
+#include "crosshair.hpp"
 
 class Game
 {
 public:
     // Special member functions
     Game();
-    ~Game() = default;
+    ~Game();
     Game(const Game &game) = delete;
     Game &operator=(const Game &game) = delete;
     Game(Game &&game) = delete;
@@ -37,9 +38,11 @@ private:
     Shader skybox_shader;
 
     // General
-    void generate_terrain(Camera &camera, std::queue<ChunkMapKey> &chunk_queue);
-    void apply_physics(Camera &camera);
-    void process_events(Camera &camera);
-    void render_frame(Camera &camera, Mvp &mvp, SkyBox &skybox);
+    void generate_terrain();
+    void process_chunk_mesh_updates();
+    void check_collision();
+    void apply_gravity();
+    void process_events();
+    void render_frame(SkyBox &skybox);
     void cleanup();
 };

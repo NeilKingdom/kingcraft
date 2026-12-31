@@ -12,7 +12,7 @@ enum class BiomeType
     OCEAN,
 };
 
-struct Biome
+struct BiomePerlin
 {
     float scale;
     uint8_t octaves;
@@ -20,8 +20,26 @@ struct Biome
     unsigned hi;
 };
 
-extern Biome plains_biome;
-extern Biome mount_biome;
-extern Biome ocean_biome;
+static BiomePerlin plains_biome = {
+    .scale = 0.01f,
+    .octaves = 3,
+    .lo = KC::SEA_LEVEL,
+    .hi = KC::SEA_LEVEL + (KC::CHUNK_SIZE * 3)
+};
 
-float sample_biome_height(const Vec2_t point);
+static BiomePerlin mount_biome = {
+    .scale = 0.04f,
+    .octaves = 4,
+    .lo = KC::SEA_LEVEL,
+    .hi = KC::SEA_LEVEL + (KC::CHUNK_SIZE * 6)
+};
+
+static BiomePerlin ocean_biome = {
+    .scale = 0.02f,
+    .octaves = 2,
+    .lo = 0,
+    .hi = KC::SEA_LEVEL
+};
+
+
+float sample_terrain_height(const Vec2_t point);

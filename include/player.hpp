@@ -4,6 +4,7 @@
 #include "constants.hpp"
 #include "mesh.hpp"
 #include "camera.hpp"
+#include "rigidbody.hpp"
 
 enum class MovementMode
 {
@@ -13,37 +14,29 @@ enum class MovementMode
     SWIMMING
 };
 
-enum class JumpState
-{
-    RESET,
-    JUMP_KEY_PRESS,
-};
-
 class Player
 {
 public:
-    JumpState state = JumpState::RESET;
-
     // Member variables
-    Vec3_t v_vel;
-    Vec3_t v_jump;
-    MovementMode curr_move_mode;
+    Vec3_t v_vel;  // For applying things like gravity or jump velocity
+    Vec3_t v_move; // For moving with WASD keys
+    std::weak_ptr<Vec3_t> v_pos;
+    MovementMode move_mode;
 
     // Special member functions
+    Player(Camera &camera);
+    ~Player() = default;
     Player(const Player &player) = delete;
     Player &operator=(const Player &player) = delete;
     Player(Player &&player) = delete;
     Player &operator=(Player &&player) = delete;
 
     // General
-    static Player &get_instance();
-    void update_plyr_movement(const Camera &camera);
+    void update_movement(Camera &camera, const float delta_time);
+    void apply_gravity(const float delta_time);
+    AABB get_hitbox() const;
 
 private:
-    // Special member functions
-    Player();
-    ~Player() = default;
-
     // General
-    void reset_v_jump();
+    void resolve_axis(Camera &camera, unsigned char axis);
 };

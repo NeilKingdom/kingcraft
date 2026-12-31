@@ -128,7 +128,7 @@ Block BlockFactory::make_block(
     const Vec3_t world_location
 ) const
 {
-    if (faces == 0 || type == BlockType::AIR)
+    if (type == BlockType::AIR)
     {
         return Block();
     }

@@ -12,6 +12,9 @@
 
 #include "window.hpp"
 
+// Globals
+uint64_t key_mask = 0;
+
 /**
  * @brief Checks to see if the X11 extension function is supported by OpenGL.
  * @since 02-03-2024
@@ -76,7 +79,6 @@ KCWindow create_window(
     }
 
     // Create custom cursor
-    // TODO: Implement custom pixmap
     XColor color = {};
     kc_win.cur.pixmap  = XCreateBitmapFromData(kc_win.dpy, XDefaultRootWindow(kc_win.dpy), "\0", 1, 1);
     kc_win.cur.cursor = XCreatePixmapCursor(

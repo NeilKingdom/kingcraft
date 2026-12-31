@@ -103,7 +103,7 @@ ID Shader::compile(const unsigned type, const std::string src) const
         glGetShaderInfoLog(id, length, &length, message);
         std::cerr << "Failed to compile "
             << ((type == GL_VERTEX_SHADER) ? "vertex" : "fragment")
-            << " shader: " << std::string(message)
+            << " shader: " << std::string_view(message)
             << std::endl;
         glDeleteShader(id);
         return 0;

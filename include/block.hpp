@@ -2,6 +2,7 @@
 
 #include "common.hpp"
 #include "mesh.hpp"
+#include "rigidbody.hpp"
 
 enum class BlockType
 {
@@ -47,4 +48,7 @@ public:
     Block &operator=(const Block &block) = default;
     Block(Block &&block) = default;
     Block &operator=(Block &&block) = default;
+
+    // General
+    AABB get_hitbox() const;
 };

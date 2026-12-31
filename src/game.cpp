@@ -8,13 +8,18 @@
 
 #include "game.hpp"
 
-// Globals
-uint64_t key_mask = 0;
-
-// Static
 static bool query_pointer_location = true;
-static float delta_time_ms;
-static auto fps = std::atomic<unsigned>(0);
+static float delta_time; // In seconds
+static float fps_ms;
+static auto fps_count = std::atomic<unsigned>(0);
+
+static Camera pov_cam{};
+static Mvp mvp(pov_cam);
+static Player player(pov_cam);
+// For generating new chunk meshes
+static std::queue<ChunkMapKey> chunk_queue{};
+// For updating deferred chunk mesh updates
+static std::queue<std::shared_ptr<Chunk>> mesh_update_queue{};
 
 /**
  * @brief OpenGL callback for logging events.
@@ -59,6 +64,8 @@ Game::Game()
 {
     Settings &settings = Settings::get_instance();
 
+    fps_ms = (float)KC::SEC_AS_MS.count() / settings.tgt_fps;
+
     /*** Create windows and create OpenGL context ***/
 
     this->kc_win = create_window("KingCraft", 1920, 1080);
@@ -76,7 +83,7 @@ Game::Game()
     if (glewInit() != GLEW_OK)
     {
         std::cerr << "Failed to initialize GLEW" << std::endl;
-        cleanup();
+        return;
     }
 
     /*** OpenGL options ***/
@@ -113,16 +120,16 @@ Game::Game()
 
     /*** Create skybox ***/
 
-    //auto skybox_tex_paths = std::array<std::filesystem::path, KC::CUBE_FACES>{
-    //    "res/textures/skybox_right.png",
-    //    "res/textures/skybox_left.png",
-    //    "res/textures/skybox_front.png",
-    //    "res/textures/skybox_back.png",
-    //    "res/textures/skybox_top.png",
-    //    "res/textures/skybox_bottom.png"
-    //};
-    auto skybox_tex_paths = std::array<std::filesystem::path, KC::CUBE_FACES>{};
-    std::fill(skybox_tex_paths.begin(), skybox_tex_paths.end(), "res/textures/test_skybox.png");
+    auto skybox_tex_paths = std::array<std::filesystem::path, KC::CUBE_FACES>{
+        "res/textures/skybox_right.png",
+        "res/textures/skybox_left.png",
+        "res/textures/skybox_front.png",
+        "res/textures/skybox_back.png",
+        "res/textures/skybox_top.png",
+        "res/textures/skybox_bottom.png"
+    };
+    //auto skybox_tex_paths = std::array<std::filesystem::path, KC::CUBE_FACES>{};
+    //std::fill(skybox_tex_paths.begin(), skybox_tex_paths.end(), "res/textures/test_skybox.png");
     SkyBox skybox(skybox_tex_paths, GL_LINEAR, GL_LINEAR);
 
     /*** Create shader programs ***/
@@ -140,27 +147,29 @@ Game::Game()
         while (settings.is_running)
         {
             std::this_thread::sleep_for(std::chrono::seconds(1));
-            std::cout << "FPS: " << fps.exchange(0) << std::endl;
+            std::cout << "FPS: " << fps_count.exchange(0) << std::endl;
         }
     });
 
     /*** Game loop ***/
 
-    Camera camera;
-    Mvp mvp(camera);
-    std::queue<ChunkMapKey> chunk_queue{};
+    // Constructor requires OpenGL context to be initialized
     ChunkManager &chunk_mgr = ChunkManager::get_instance();
 
     while (settings.is_running)
     {
-        auto start = std::chrono::high_resolution_clock::now();
+        auto start = std::chrono::steady_clock::now();
 
-        process_events(camera);
-        camera.calculate_view_matrix();
-        generate_terrain(camera, chunk_queue);
-        apply_physics(camera);
+        process_events();
+        player.apply_gravity(delta_time);
+        player.update_movement(pov_cam, delta_time);
+        pov_cam.calculate_view_matrix();
+
+        generate_terrain();
+        process_chunk_mesh_updates();
         chunk_mgr.bind_terrain_mesh();
-        render_frame(camera, mvp, skybox);
+
+        render_frame(skybox);
 
 #if 0
 //#ifdef DEBUG
@@ -174,18 +183,16 @@ Game::Game()
         }
 #endif
 
-        auto end = std::chrono::high_resolution_clock::now();
-        delta_time_ms = std::chrono::duration<float, std::milli>(end - start).count();
+        auto end = std::chrono::steady_clock::now();
+        delta_time = std::chrono::duration<float>(end - start).count();
     }
-
-    cleanup();
 }
 
 /**
  * @brief Default destructor for Game class.
  * @since 14-10-2024
  */
-void Game::cleanup()
+Game::~Game()
 {
     this->fps_thread.join();
 
@@ -230,25 +237,24 @@ void Game::cleanup()
  * @brief Generates terrain according to the specified render distance.
  * TODO: params
  */
-void Game::generate_terrain(Camera &camera, std::queue<ChunkMapKey> &chunk_queue)
+void Game::generate_terrain()
 {
     Settings &settings = Settings::get_instance();
     ChunkManager &chunk_mgr = ChunkManager::get_instance();
     ChunkFactory &chunk_factory = ChunkFactory::get_instance();
 
-    float duration_ms;
-    const float tgt_fps_ms = (float)KC::SEC_AS_MS.count() / settings.tgt_fps;
-
-    auto start = std::chrono::high_resolution_clock::now();
+    float time_elapsed_ms;
+    const float frame_budget = 0.4f; // 40%
+    auto start = std::chrono::steady_clock::now();
 
     // 1. Obtain visible chunk area
     Vec2_t top_left = { .v = {
-        floorf(camera.v_eye.x / KC::CHUNK_SIZE) - settings.render_distance,
-        floorf(camera.v_eye.y / KC::CHUNK_SIZE) - settings.render_distance
+        floorf(pov_cam.v_eye->x / KC::CHUNK_SIZE) - settings.render_distance,
+        floorf(pov_cam.v_eye->y / KC::CHUNK_SIZE) - settings.render_distance
     }};
     Vec2_t btm_right = { .v = {
-        floorf(camera.v_eye.x / KC::CHUNK_SIZE) + settings.render_distance,
-        floorf(camera.v_eye.y / KC::CHUNK_SIZE) + settings.render_distance
+        floorf(pov_cam.v_eye->x / KC::CHUNK_SIZE) + settings.render_distance,
+        floorf(pov_cam.v_eye->y / KC::CHUNK_SIZE) + settings.render_distance
     }};
 
     // 2. Unload chunks that are no longer visible
@@ -258,14 +264,11 @@ void Game::generate_terrain(Camera &camera, std::queue<ChunkMapKey> &chunk_queue
 
         // Can't unload if chunk contains folliage for another chunk that hasn't been unloaded yet
         return (!chunk->tree_ref.expired()) ? false
-            : !camera.is_chunk_in_visible_radius(chunk->location);
+            : !pov_cam.is_chunk_in_visible_radius(chunk->location);
     });
 
-    // TODO:
-    // 3. Optional (but recommended): Sort chunk positions by distance relative to player
-
     // TODO: Gather z coordinate based on biome (min, max) chunk height
-    // 4. Queue new chunks that need to be loaded
+    // 3. Queue new chunks that need to be loaded
     for (int z = 8; z <= 10; ++z)
     {
         for (int y = top_left.y; y < btm_right.y; ++y)
@@ -277,258 +280,60 @@ void Game::generate_terrain(Camera &camera, std::queue<ChunkMapKey> &chunk_queue
         }
     }
 
-    // 5. Generate as many chunks as possible given target FPS (minimum one chunk)
-    do
+    // 4. Generate as many chunks as possible given frame budget
+    while (!chunk_queue.empty())
     {
-        if (chunk_queue.empty())
-        {
-            break;
-        }
-
         auto next = chunk_queue.front();
         chunk_queue.pop();
         Vec3_t chunk_location{ .v = { (float)next.x, (float)next.y, (float)next.z }};
 
         // Only process chunks that are still within visible radius and don't already exist in the GCL
-        if (camera.is_chunk_in_visible_radius(chunk_location) && !chunk_mgr.GCL.contains(chunk_location))
+        if (pov_cam.is_chunk_in_visible_radius(chunk_location)
+            && !chunk_mgr.GCL.contains(chunk_location))
         {
-            ChunkMap deferred_chunks{};
             auto chunk = chunk_factory.make_chunk(chunk_location);
-            deferred_chunks.insert(chunk);
+            chunk_mgr.GCL.insert(chunk);
+            mesh_update_queue.push(chunk);
 
             // Plant trees
             if (chunk->location.z > ((float)KC::SEA_LEVEL / KC::CHUNK_SIZE))
             {
-                auto deferred = chunk_mgr.plant_trees(chunk);
-                deferred_chunks.insert(deferred.begin(), deferred.end());
+                auto deferred_chunks = chunk_mgr.plant_trees(chunk);
+                for (auto &deferred : deferred_chunks.values())
+                {
+                    mesh_update_queue.push(deferred);
+                }
             }
-
-            for (const auto &deferred : deferred_chunks.values())
-            {
-                deferred->update_mesh();
-            }
-            chunk_mgr.GCL.insert(chunk);
         }
 
-        auto end = std::chrono::high_resolution_clock::now();
-        duration_ms = std::chrono::duration<float, std::milli>(end - start).count();
-    }
-    while (duration_ms < tgt_fps_ms);
-}
-
-struct AABB
-{
-    Vec3_t min;
-    Vec3_t max;
-};
-
-static AABB make_player_aabb(const Vec3_t v_eye)
-{
-    // Weirdness with z is due to fact that camera sits at 1.5 of the players height (2)
-    return {
-        .min = { .v = { v_eye.x - 0.5f, v_eye.y - 0.5f, v_eye.z - 1.5f }},
-        .max = { .v = { v_eye.x + 0.5f, v_eye.y + 0.5f, v_eye.z + 0.5f }}
-    };
-}
-
-static AABB make_block_aabb(const Block &block)
-{
-    return {
-        .min = { .v = {
-            block.bottom_face.front().pos.x,
-            block.bottom_face.front().pos.y,
-            block.bottom_face.front().pos.z
-        }},
-        .max = { .v = {
-            block.back_face.front().pos.x,
-            block.back_face.front().pos.y,
-            block.back_face.front().pos.z,
-        }}
-    };
-}
-
-static bool are_bodies_collided(const AABB &a, const AABB &b)
-{
-    return (a.min.x <= b.max.x && a.max.x >= b.min.x) &&
-           (a.min.y <= b.max.y && a.max.y >= b.min.y) &&
-           (a.min.z <= b.max.z && a.max.z >= b.min.z);
-}
-
-static void resolve_axis(
-    Camera &camera,
-    int axis,
-    std::shared_ptr<Chunk> &chunk
-)
-{
-    ChunkManager &chunk_mgr = ChunkManager::get_instance();
-    Player &player = Player::get_instance();
-
-    const float padding = 0.0001f;
-    const Vec3_t chunk_world_location{ .v = {
-        chunk->location.x * KC::CHUNK_SIZE,
-        chunk->location.y * KC::CHUNK_SIZE,
-        chunk->location.z * KC::CHUNK_SIZE
-    }};
-
-    AABB player_box = make_player_aabb(camera.v_eye);
-
-    // Find surrounding blocks from chunk that player might be colliding with
-    int min_x = (int)roundf(player_box.min.x - chunk_world_location.x) - 1;
-    int max_x = (int)roundf(player_box.max.x - chunk_world_location.x) + 1;
-
-    int min_y = (int)roundf(player_box.min.y - chunk_world_location.y) - 1;
-    int max_y = (int)roundf(player_box.max.y - chunk_world_location.y) + 1;
-
-    int min_z = (int)roundf(player_box.min.z - chunk_world_location.z) - 1;
-    int max_z = (int)roundf(player_box.max.z - chunk_world_location.z) + 1;
-
-    // Check for collisions
-    for (int z = min_z; z < max_z; ++z)
-    {
-        for (int y = min_y; y < max_y; ++y)
+        auto end = std::chrono::steady_clock::now();
+        time_elapsed_ms = std::chrono::duration<float, std::milli>(end - start).count();
+        if (time_elapsed_ms >= (fps_ms * frame_budget))
         {
-            for (int x = min_x; x < max_x; ++x)
-            {
-                // Get proper coordinates since they might be outside current chunk
-                Vec3_t actual_chunk{};
-                Vec3_t actual_block{};
-
-                actual_chunk.x = std::floorf(((chunk->location.x * KC::CHUNK_SIZE) + x) / KC::CHUNK_SIZE);
-                actual_chunk.y = std::floorf(((chunk->location.y * KC::CHUNK_SIZE) + y) / KC::CHUNK_SIZE);
-                actual_chunk.z = std::floorf(((chunk->location.z * KC::CHUNK_SIZE) + z) / KC::CHUNK_SIZE);
-
-                actual_block.x = (((int)x % KC::CHUNK_SIZE) + KC::CHUNK_SIZE) % KC::CHUNK_SIZE;
-                actual_block.y = (((int)y % KC::CHUNK_SIZE) + KC::CHUNK_SIZE) % KC::CHUNK_SIZE;
-                actual_block.z = (((int)z % KC::CHUNK_SIZE) + KC::CHUNK_SIZE) % KC::CHUNK_SIZE;
-
-                auto chunk = chunk_mgr.GCL.find(actual_chunk);
-                if (chunk == nullptr)
-                {
-                    continue;
-                }
-
-                const Block &block = chunk->blocks[actual_block.z][actual_block.y][actual_block.x];
-                if (block.type == BlockType::AIR)
-                {
-                    continue;
-                }
-
-                AABB block_box = make_block_aabb(block);
-                if (!are_bodies_collided(player_box, block_box))
-                {
-                    continue;
-                }
-
-                // If collided, snap to the appropriate axis
-                switch (axis)
-                {
-                    case 0:
-                    {
-                        // Collision with block in front
-                        if (player.v_vel.x > 0)
-                        {
-                            camera.v_eye.x = block_box.min.x - 0.5f - padding;
-                        }
-                        // Collision with block behind
-                        else if (player.v_vel.x < 0)
-                        {
-                            camera.v_eye.x = block_box.max.x + 0.5f + padding;
-                        }
-                        break;
-                    }
-                    case 1:
-                    {
-                        // Collision with block to the right
-                        if (player.v_vel.y > 0)
-                        {
-                            camera.v_eye.y = block_box.min.y - 0.5f - padding;
-                        }
-                        // Collision with block to the left
-                        else if (player.v_vel.y < 0)
-                        {
-                            camera.v_eye.y = block_box.max.y + 0.5f + padding;
-                        }
-                        break;
-                    }
-                    case 2:
-                    {
-                        float feet_offset = 1.5f;
-                        float top_offset  = 0.5f;
-
-                        // Collision with ceiling
-                        if (player.v_vel.z > 0)
-                        {
-                            camera.v_eye.z = block_box.min.z - top_offset - padding;
-                        }
-                        // Collision with ground
-                        else if (player.v_vel.z < 0)
-                        {
-                            camera.v_eye.z = block_box.max.z + feet_offset + padding;
-                            if (player.state == JumpState::JUMP_KEY_PRESS)
-                            {
-                                player.state = JumpState::RESET;
-                            }
-                        }
-                        break;
-                    }
-                }
-
-                // Recalculate player bounding box after corrections
-                player_box = make_player_aabb(camera.v_eye);
-            }
+            break;
         }
     }
 }
 
-static void apply_gravity()
+void Game::process_chunk_mesh_updates()
 {
-    Player &player = Player::get_instance();
+    float time_elapsed_ms;
+    const float frame_budget = 0.2f; // 20%
+    auto start = std::chrono::steady_clock::now();
 
-    const float gravity_accel     = -30.0f;
-    const float terminal_velocity = -55.0f;
-    const float dt = delta_time_ms / 1000.0f;
-
-    player.v_jump.z += gravity_accel * dt;
-
-    // Clamp downwards velocity
-    if (player.v_jump.z < terminal_velocity)
+    while (!mesh_update_queue.empty())
     {
-        player.v_jump.z = terminal_velocity;
+        auto next = mesh_update_queue.front();
+        mesh_update_queue.pop();
+        next->update_mesh();
+
+        auto end = std::chrono::steady_clock::now();
+        time_elapsed_ms = std::chrono::duration<float, std::milli>(end - start).count();
+        if (time_elapsed_ms >= (fps_ms * frame_budget))
+        {
+            break;
+        }
     }
-
-    player.v_vel.z = player.v_jump.z;
-}
-
-void Game::apply_physics(Camera &camera)
-{
-    ChunkManager &chunk_mgr = ChunkManager::get_instance();
-    Player &player = Player::get_instance();
-
-    Vec3_t plyr_chunk_location{ .v = {
-        floorf(camera.v_eye.x / KC::CHUNK_SIZE),
-        floorf(camera.v_eye.y / KC::CHUNK_SIZE),
-        floorf(camera.v_eye.z / KC::CHUNK_SIZE)
-    }};
-
-    auto needle = chunk_mgr.GCL.find(plyr_chunk_location);
-    if (needle == nullptr)
-    {
-        return;
-    }
-
-    apply_gravity();
-
-    const float dt = delta_time_ms / 1000.0f;
-
-    // Resolve x-axis
-    camera.v_eye.x += player.v_vel.x * dt;
-    resolve_axis(camera, 0, needle);
-    // Resolve y-axis
-    camera.v_eye.y += player.v_vel.y * dt;
-    resolve_axis(camera, 1, needle);
-    // Resolve z-axis
-    camera.v_eye.z += player.v_vel.z * dt;
-    resolve_axis(camera, 2, needle);
 }
 
 /**
@@ -537,10 +342,9 @@ void Game::apply_physics(Camera &camera)
  * @param[in,out] camera The active camera which will be updated on MotionNotify events
  * TODO: params
  */
-void Game::process_events(Camera &camera)
+void Game::process_events()
 {
     Settings &settings = Settings::get_instance();
-    Player &player = Player::get_instance();
 
     while (XPending(kc_win.dpy) > 0)
     {
@@ -575,7 +379,7 @@ void Game::process_events(Camera &camera)
                 query_pointer_location = !query_pointer_location;
                 if (query_pointer_location)
                 {
-                    camera.update_rotation_from_pointer(kc_win);
+                    pov_cam.update_rotation_from_pointer(kc_win);
                 }
                 break;
             }
@@ -612,7 +416,16 @@ void Game::process_events(Camera &camera)
             // Mouse button was released
             case ButtonRelease:
             {
-                camera.cast_ray();
+                auto block = pov_cam.cast_ray();
+                if (block != std::nullopt)
+                {
+                    std::cout << "Ray did collide" << std::endl;
+                }
+                else
+                {
+                    std::cout << "Ray did not collide" << std::endl;
+                }
+
                 break;
             }
             default:
@@ -621,18 +434,18 @@ void Game::process_events(Camera &camera)
             }
         }
     }
-
-    player.update_plyr_movement(camera);
 }
 
 /**
  * @brief Renders the current game frame.
  * TODO: params
  */
-void Game::render_frame(Camera &camera, Mvp &mvp, SkyBox &skybox)
+void Game::render_frame(SkyBox &skybox)
 {
     Settings &settings = Settings::get_instance();
     ChunkManager &chunk_mgr = ChunkManager::get_instance();
+
+    Crosshair crosshair;
 
     unsigned u_model, u_view, u_proj;
 
@@ -677,7 +490,7 @@ void Game::render_frame(Camera &camera, Mvp &mvp, SkyBox &skybox)
     skybox_shader.bind();
 
     // Model
-    mvp.m_model = qm_m4_translate(camera.v_eye.x, camera.v_eye.y, camera.v_eye.z);
+    mvp.m_model = qm_m4_translate(pov_cam.v_eye->x, pov_cam.v_eye->y, pov_cam.v_eye->z);
     u_model = glGetUniformLocation(skybox_shader.id, "model");
     glUniformMatrix4fv(u_model, 1, GL_TRUE, (float*)mvp.m_model.m);
 
@@ -699,9 +512,11 @@ void Game::render_frame(Camera &camera, Mvp &mvp, SkyBox &skybox)
     glDepthMask(GL_TRUE);
     glDepthFunc(GL_LESS);
 
+    crosshair.draw();
+
     // Blit
     glFlush();
 
     // Update FPS thread
-    fps++;
+    fps_count++;
 }

@@ -24,3 +24,24 @@ Block::Block() :
 Block::Block(const BlockType type, const uint8_t faces) :
     type(type), faces(faces)
 {}
+
+/**
+ * @brief Return AABB hitbox for the current block.
+ * @since 26-12-2026
+ * @returns An AABB struct representing hitbox for the current block
+ */
+AABB Block::get_hitbox() const
+{
+    return {
+        .min = {
+            .x = this->bottom_face[0].pos.x,
+            .y = this->bottom_face[0].pos.y,
+            .z = this->bottom_face[0].pos.z
+        },
+        .max = {
+            .x = this->back_face[0].pos.x,
+            .y = this->back_face[0].pos.y,
+            .z = this->back_face[0].pos.z,
+        }
+    };
+}

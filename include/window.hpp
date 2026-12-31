@@ -12,18 +12,18 @@
 // Game window (right now only X11 is supported)
 struct KCWindow
 {
-    Display                *dpy;    // The X11 connection
-    Window                  win;    // The application's parent window
-    XVisualInfo            *xvi;    // Struct containing additional info about the window
-    XWindowAttributes       xwa;    // Struct containing the window's attributes
-    XEvent                  xev;    // Stores the event type of the most recently received event
+    Display           *dpy;         // The X11 connection
+    Window            win;          // The application's parent window
+    XVisualInfo       *xvi;         // Struct containing additional info about the window
+    XWindowAttributes xwa;          // Struct containing the window's attributes
+    XEvent            xev;          // Stores the event type of the most recently received event
     GLXFBConfig       fb_config;    // Frame buffer configuration returned from gfx card
 
     struct KCCursor
     {
         Cursor cursor;
         Pixmap pixmap;
-    } cur;                          // Custom cursor
+    } cur; // Custom cursor
 };
 
 enum KeyAction : uint64_t
@@ -56,7 +56,6 @@ typedef GLXContext (*glXCreateContextAttribsARBProc)(
     const int *glx_attribs
 );
 
-// TODO: I'd like to return window instead of passing by param
 KCWindow create_window(
     const std::string win_name,
     const size_t win_width,

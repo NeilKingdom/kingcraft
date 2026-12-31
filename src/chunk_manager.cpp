@@ -157,7 +157,38 @@ Result ChunkManager::remove_block(std::shared_ptr<Chunk> &chunk, const Vec3_t bl
     Block &block = chunk->blocks[block_location.z][block_location.y][block_location.x];
     block = Block();
 
-    // TODO: Regenerate neighboring block faces
+    // TODO: Doesn't account for neighboring chunks
+    // Regenerate neighboring block faces
+    if (block_location.x > 0 &&
+        chunk->blocks[block_location.z][block_location.y][block_location.x - 1].type != BlockType::AIR)
+    {
+        SET_BIT(chunk->blocks[block_location.z][block_location.y][block_location.x - 1].faces, BACK);
+    }
+    if (block_location.x < (KC::CHUNK_SIZE - 1) &&
+        chunk->blocks[block_location.z][block_location.y][block_location.x + 1].type != BlockType::AIR)
+    {
+        SET_BIT(chunk->blocks[block_location.z][block_location.y][block_location.x + 1].faces, FRONT);
+    }
+    if (block_location.y > 0 &&
+        chunk->blocks[block_location.z][block_location.y - 1][block_location.x].type != BlockType::AIR)
+    {
+        SET_BIT(chunk->blocks[block_location.z][block_location.y - 1][block_location.x].faces, RIGHT);
+    }
+    if (block_location.y < (KC::CHUNK_SIZE - 1) &&
+        chunk->blocks[block_location.z][block_location.y + 1][block_location.x].type != BlockType::AIR)
+    {
+        SET_BIT(chunk->blocks[block_location.z][block_location.y + 1][block_location.x].faces, LEFT);
+    }
+    if (block_location.z > 0 &&
+        chunk->blocks[block_location.z - 1][block_location.y][block_location.x].type != BlockType::AIR)
+    {
+        SET_BIT(chunk->blocks[block_location.z - 1][block_location.y][block_location.x].faces, TOP);
+    }
+    if (block_location.z < (KC::CHUNK_SIZE - 1) &&
+        chunk->blocks[block_location.z + 1][block_location.y][block_location.x].type != BlockType::AIR)
+    {
+        SET_BIT(chunk->blocks[block_location.z + 1][block_location.y][block_location.x].faces, BOTTOM);
+    }
 
     return Result::SUCCESS;
 }

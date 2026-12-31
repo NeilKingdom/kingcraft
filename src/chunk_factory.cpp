@@ -37,7 +37,7 @@ std::shared_ptr<Chunk> ChunkFactory::make_chunk(const Vec3_t chunk_location) con
     {
         for (ssize_t x = -1; x < KC::CHUNK_SIZE + 1; ++x)
         {
-            chunk->block_heights[y + 1][x + 1] = sample_biome_height(
+            chunk->block_heights[y + 1][x + 1] = sample_terrain_height(
                 Vec2_t{ .v = {
                     (chunk_location.x * KC::CHUNK_SIZE) + x,
                     (chunk_location.y * KC::CHUNK_SIZE) + y
@@ -47,21 +47,33 @@ std::shared_ptr<Chunk> ChunkFactory::make_chunk(const Vec3_t chunk_location) con
     }
 
     // Determine block types and visible faces
-    for (size_t z = 0, _z = (chunk_location.z * KC::CHUNK_SIZE); z < KC::CHUNK_SIZE; ++z, ++_z)
+    for (ssize_t z = 0, _z = (chunk_location.z * KC::CHUNK_SIZE); z < KC::CHUNK_SIZE; ++z, ++_z)
     {
-        for (size_t y = 0, _y = 1; y < KC::CHUNK_SIZE; ++y, ++_y)
+        for (ssize_t y = 0, _y = 1; y < KC::CHUNK_SIZE; ++y, ++_y)
         {
-            for (size_t x = 0, _x = 1; x < KC::CHUNK_SIZE; ++x, ++_x)
+            for (ssize_t x = 0, _x = 1; x < KC::CHUNK_SIZE; ++x, ++_x)
             {
+                ssize_t highest = chunk->block_heights[_y][_x];
+
                 // Air blocks can be skipped
-                if (_z > chunk->block_heights[_y][_x])
+                if (_z > highest)
                 {
                     continue;
                 }
 
                 // Determine block types
-                // TODO: Add other block types at different z values
-                block_data.type = BlockType::GRASS;
+                if (_z == highest)
+                {
+                    block_data.type = BlockType::GRASS;
+                }
+                else if (_z > highest - 10)
+                {
+                    block_data.type = BlockType::DIRT;
+                }
+                else
+                {
+                    block_data.type = BlockType::STONE;
+                }
                 block_data.faces = 0;
 
                 // Bottom
